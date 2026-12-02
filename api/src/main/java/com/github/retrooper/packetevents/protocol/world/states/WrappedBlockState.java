@@ -508,7 +508,7 @@ public class WrappedBlockState {
     @Override
     public int hashCode() {
         // Don't hash the global ID, it is determined by the other data types
-        return Objects.hash(type, data);
+        return 31 * (31 + Objects.hashCode(type)) + Objects.hashCode(data);
     }
 
     public StateType getType() {
