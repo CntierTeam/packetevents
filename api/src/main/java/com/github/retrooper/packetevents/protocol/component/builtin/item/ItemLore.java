@@ -18,42 +18,89 @@
 
 package com.github.retrooper.packetevents.protocol.component.builtin.item;
 
+import com.github.retrooper.packetevents.manager.server.ServerVersion;
+import com.github.retrooper.packetevents.protocol.nbt.NBT;
+import com.github.retrooper.packetevents.util.adventure.AdventureSerializer;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import net.kyori.adventure.text.Component;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 public class ItemLore {
 
     public static final ItemLore EMPTY = new ItemLore(Collections.emptyList());
 
-    private List<Component> lines;
+    // readers never lock: state is an immutable object swapped in one volatile write
+    private static final AtomicReferenceFieldUpdater<ItemLore, LoreState> STATE =
+            AtomicReferenceFieldUpdater.newUpdater(ItemLore.class, LoreState.class, "state");
+
+    private volatile LoreState state;
 
     public ItemLore(List<Component> lines) {
-        this.lines = lines;
+        this.state = new ParsedLines(lines);
+    }
+
+    private ItemLore() {
     }
 
     public static ItemLore read(PacketWrapper<?> wrapper) {
-        List<Component> lines = wrapper.readList(PacketWrapper::readComponent);
-        return new ItemLore(lines);
+        // lore component data travels as NBT from 1.20.3 on; keep it unparsed for pass-through packets
+        if (wrapper.getServerVersion().isNewerThanOrEquals(ServerVersion.V_1_20_3)) {
+            ItemLore lore = new ItemLore();
+            lore.state = new RawLines(wrapper.readList(PacketWrapper::readNBTRaw), wrapper.getSerializers());
+            return lore;
+        }
+        return new ItemLore(wrapper.readList(PacketWrapper::readComponent));
     }
 
     public static void write(PacketWrapper<?> wrapper, ItemLore lore) {
-        wrapper.writeList(lore.lines, PacketWrapper::writeComponent);
+        LoreState current = lore.state; // capture once, never re-read fields afterwards
+        if (current instanceof ParsedLines) {
+            wrapper.writeList(((ParsedLines) current).lines, PacketWrapper::writeComponent);
+            return;
+        }
+        RawLines raw = (RawLines) current;
+        if (raw.serializer == wrapper.getSerializers()) {
+            // same protocol version: replay the captured NBT verbatim, no component parse
+            wrapper.writeList(raw.lines, PacketWrapper::writeNBTRaw);
+            return;
+        }
+        // other target version: the raw NBT is not valid there, re-encode instead
+        wrapper.writeList(lore.getLines(), PacketWrapper::writeComponent);
+    }
+
+    private List<Component> parsedLines() {
+        LoreState current = this.state;
+        if (current instanceof ParsedLines) {
+            return ((ParsedLines) current).lines;
+        }
+        RawLines raw = (RawLines) current;
+        List<Component> converted = new ArrayList<>(raw.lines.size());
+        for (NBT nbt : raw.lines) {
+            converted.add(raw.serializer.fromNbtTag(nbt));
+        }
+        ParsedLines parsedState = new ParsedLines(converted);
+        if (STATE.compareAndSet(this, raw, parsedState)) {
+            return converted;
+        }
+        // a concurrent conversion or setLines published first; its value is identical or newer
+        return ((ParsedLines) this.state).lines;
     }
 
     public void addLine(Component line) {
-        this.lines.add(line);
+        parsedLines().add(line);
     }
 
     public List<Component> getLines() {
-        return this.lines;
+        return parsedLines();
     }
 
     public void setLines(List<Component> lines) {
-        this.lines = lines;
+        this.state = new ParsedLines(lines);
     }
 
     @Override
@@ -61,16 +108,38 @@ public class ItemLore {
         if (this == obj) return true;
         if (!(obj instanceof ItemLore)) return false;
         ItemLore itemLore = (ItemLore) obj;
-        return this.lines.equals(itemLore.lines);
+        return getLines().equals(itemLore.getLines());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.lines);
+        return Objects.hash(getLines());
     }
 
     @Override
     public String toString() {
-        return "ItemLore{lines=" + this.lines + '}';
+        return "ItemLore{lines=" + getLines() + '}';
+    }
+
+    private interface LoreState {
+    }
+
+    // as-read component NBT; parsed lazily on first content access
+    private static final class RawLines implements LoreState {
+        final List<NBT> lines;
+        final AdventureSerializer serializer; // version-scoped instance, so identity marks the read version
+
+        RawLines(List<NBT> lines, AdventureSerializer serializer) {
+            this.lines = lines;
+            this.serializer = serializer;
+        }
+    }
+
+    private static final class ParsedLines implements LoreState {
+        final List<Component> lines;
+
+        ParsedLines(List<Component> lines) {
+            this.lines = lines;
+        }
     }
 }
