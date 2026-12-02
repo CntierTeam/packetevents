@@ -45,26 +45,4 @@ jobs:
           name: netty-common-build
           path: build/libs/packetevents-netty-common-*.jar
 
-      - name: Upload build artifacts bungeecord
-        uses: actions/upload-artifact@v7
-        with:
-          name: bungeecord-build
-          path: build/libs/packetevents-bungeecord-*.jar
 
-      - name: Upload build artifacts velocity
-        uses: actions/upload-artifact@v7
-        with:
-          name: velocity-build
-          path: build/libs/packetevents-velocity-*.jar
-
-      - name: Upload build artifacts fabric
-        uses: actions/upload-artifact@v7
-        with:
-          name: fabric-build
-          path: build/libs/packetevents-fabric-*.jar
-
-      - name: Upload build artifacts sponge
-        uses: actions/upload-artifact@v7
-        with:
-          name: sponge-build
-          path: build/libs/packetevents-sponge-*.jar
