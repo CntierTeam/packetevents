@@ -131,26 +131,31 @@ public final class ItemStackSerialization {
      * Resolves the item id used by the pre-1.13 packet format for the given item type.
      * <p>
      * Items that were split up into separate types in 1.13 (colored variants, beds, dyes, ...)
-     * are stored in the 1.13 mappings as {@code base-id * 16 + data}, which allows resolving
+     * are resolved through their {@code white_*} counterpart, which is the item that carried the
+     * base id together with a data value in pre-1.13 versions, which allows resolving
      * their pre-1.13 equivalent item id (e.g. {@code gray_stained_glass_pane} → the base
      * {@code stained_glass_pane} id 160). If no legacy id can be resolved, -1 is returned.
      *
      * @param type    the item type
      * @param version the target legacy version
-     * @return the legacy item id, or -1 if the type has no pre-1.13 representation
+     * @return the legacy item id, or -1 if the type has no pre-1.13 representation — callers
+     * must fall back to air instead of emitting a guessed id
      */
     public static int getLegacyItemId(ItemType type, ClientVersion version) {
         if (!type.isRegistered()) {
             return -1;
         }
-        int typeId = type.getId(version);
-        if (typeId <= 0) {
-            int modernId = type.getId(ClientVersion.V_1_13);
-            if (modernId > 0) {
-                typeId = modernId / 16;
-            }
+        int directId = type.getId(version);
+        if (directId > 0) {
+            return directId;
         }
-        return typeId;
+        String family = getColoredVariantFamily(type);
+        if (family == null) {
+            return -1;
+        }
+        ItemType base = ItemTypes.getByName("white_" + family);
+        int baseId = base == null ? -1 : base.getId(version);
+        return baseId > 0 ? baseId : -1;
     }
 
     /**
@@ -165,17 +170,60 @@ public final class ItemStackSerialization {
      * @param currentLegacyData the stack's legacy data, or a negative value if unset
      * @return the legacy item data, guaranteed to be >= 0
      */
-    public static int getLegacyItemData(ItemType type, int currentLegacyData) {
+    public static int getLegacyItemData(ItemType type, ClientVersion version, int currentLegacyData) {
         if (currentLegacyData >= 0) {
             return currentLegacyData;
         }
-        if (type.isRegistered()) {
-            int modernId = type.getId(ClientVersion.V_1_13);
-            if (modernId > 0) {
-                return modernId % 16;
+        if (!type.isRegistered() || type.getId(version) > 0) {
+            return 0;
+        }
+        return Math.max(0, getColoredVariantIndex(type));
+    }
+
+    /**
+     * Pre-1.13 data values follow the color order below, and the 1.13 ids of a given family are
+     * assigned in that same order, so the color index doubles as the legacy data value.
+     */
+    private static final String[] LEGACY_COLOR_ORDER = {
+            "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+            "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
+
+    /**
+     * @return the color index of a {@code <color>_<family>} type, or -1 when the type is not a
+     * colored variant
+     */
+    private static int getColoredVariantIndex(ItemType type) {
+        String family = getColoredVariantFamily(type);
+        if (family == null) {
+            return -1;
+        }
+        String name = type.getName().getKey();
+        String color = name.substring(0, name.length() - family.length() - 1);
+        for (int i = 0; i < LEGACY_COLOR_ORDER.length; i++) {
+            if (LEGACY_COLOR_ORDER[i].equals(color)) {
+                return i;
             }
         }
-        return Math.max(0, currentLegacyData);
+        return -1;
+    }
+
+    /**
+     * @return the family name of a {@code <color>_<family>} type, or null when the type is not
+     * a colored variant
+     */
+    private static @Nullable String getColoredVariantFamily(ItemType type) {
+        if (!type.isRegistered()) {
+            return null;
+        }
+        String name = type.getName().getKey();
+        for (String color : LEGACY_COLOR_ORDER) {
+            if (name.length() > color.length() + 1
+                    && name.startsWith(color)
+                    && name.charAt(color.length()) == '_') {
+                return name.substring(color.length() + 1);
+            }
+        }
+        return null;
     }
 
     /**
@@ -189,7 +237,7 @@ public final class ItemStackSerialization {
             if (typeId != -1) {
                 wrapper.writeByte(stack.getAmount());
                 if (wrapper.getServerVersion().isOlderThan(ServerVersion.V_1_13)) {
-                    wrapper.writeShort(getLegacyItemData(stack.getType(), stack.getLegacyData()));
+                    wrapper.writeShort(getLegacyItemData(stack.getType(), version, stack.getLegacyData()));
                 }
                 wrapper.writeNBT(stack.getNBT());
             }

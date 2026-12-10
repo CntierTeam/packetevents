@@ -71,6 +71,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
 import java.util.function.Supplier;
 
 @ApiStatus.Internal
@@ -1045,13 +1046,15 @@ public final class SpigotReflectionUtil {
         }
         Object nmsStack = createNMSItemStack(typeId, in.getAmount());
         if (nmsStack == null) {
-            return null;
+            // keep the non-null contract of encodeBukkitItemStack: an unrepresentable stack
+            // degrades to air instead of handing null to the caller
+            return new ItemStack(Material.AIR);
         }
         try {
             if (ITEM_STACK_SET_DATA_METHOD != null) {
                 // derive the color/damage value for 1.13+ variants (e.g. gray -> 7)
                 ITEM_STACK_SET_DATA_METHOD.invoke(nmsStack,
-                        ItemStackSerialization.getLegacyItemData(in.getType(), in.getLegacyData()));
+                        ItemStackSerialization.getLegacyItemData(in.getType(), VERSION.toClientVersion(), in.getLegacyData()));
             }
             if (in.getNBT() != null && ITEM_STACK_SET_TAG_METHOD != null) {
                 Object nmsNbt = toMinecraftNBT(in.getNBT());
@@ -1060,7 +1063,8 @@ public final class SpigotReflectionUtil {
                 }
             }
         } catch (IllegalAccessException | InvocationTargetException e) {
-            e.printStackTrace();
+            PacketEvents.getAPI().getLogger().log(Level.WARNING,
+                    "Failed to set legacy data/tag on item " + in.getType().getName().getKey(), e);
         }
         return toBukkitItemStack(nmsStack);
     }
