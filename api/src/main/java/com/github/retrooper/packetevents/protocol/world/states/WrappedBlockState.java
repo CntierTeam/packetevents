@@ -37,6 +37,7 @@ import com.github.retrooper.packetevents.protocol.world.states.enums.West;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateType;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateValue;
+import com.github.retrooper.packetevents.util.IdTable;
 import com.github.retrooper.packetevents.util.LogManager;
 import com.github.retrooper.packetevents.util.mappings.MappingHelper;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
@@ -73,7 +74,7 @@ public class WrappedBlockState {
             ClientVersion.V_1_19_3, ClientVersion.V_1_19_4, ClientVersion.V_1_20, ClientVersion.V_1_20_2,
             ClientVersion.V_1_20_3, ClientVersion.V_1_20_5, ClientVersion.V_1_21_2, ClientVersion.V_1_21_4,
             ClientVersion.V_1_21_5, ClientVersion.V_1_21_6, ClientVersion.V_1_21_9, ClientVersion.V_26_1,
-            ClientVersion.V_26_2, ClientVersion.V_26_3,
+            ClientVersion.V_26_2, ClientVersion.V_26_3, ClientVersion.V_26_4,
     };
     private static final byte[] MAPPING_INDEXES;
     private static final ClientVersion[] MAPPING_VERSIONS;
@@ -107,8 +108,8 @@ public class WrappedBlockState {
     protected static final WrappedBlockState AIR = new WrappedBlockState(StateTypes.AIR,
             new EnumMap<>(StateValue.class), 0, AIR_MAPPING_INDEX);
     private static final Map<String, WrappedBlockState>[] BY_STRING = new Map[HIGHEST_MAPPING_INDEX + 1];
-    private static final Map<Integer, WrappedBlockState>[] BY_ID = new Map[HIGHEST_MAPPING_INDEX + 1];
-    private static final WrappedBlockState[][] BY_ID_ARRAY = new WrappedBlockState[HIGHEST_MAPPING_INDEX + 1][];
+    private static final WrappedBlockState[] EMPTY_STATES = new WrappedBlockState[0];
+    private static final IdTable<WrappedBlockState> BY_ID = new IdTable<>(HIGHEST_MAPPING_INDEX + 1);
     private static final Map<WrappedBlockState, String>[] INTO_STRING = new Map[HIGHEST_MAPPING_INDEX + 1];
     private static final Map<WrappedBlockState, Integer>[] INTO_ID = new Map[HIGHEST_MAPPING_INDEX + 1];
     private static final Map<StateType, WrappedBlockState>[] DEFAULT_STATES = new Map[HIGHEST_MAPPING_INDEX + 1];
@@ -119,7 +120,7 @@ public class WrappedBlockState {
         STRING_UPDATER.put("grass_path", "dirt_path"); // 1.16 -> 1.17
 
         Arrays.fill(BY_STRING, Collections.emptyMap());
-        Arrays.fill(BY_ID, Collections.emptyMap());
+        BY_ID.fill(EMPTY_STATES);
         Arrays.fill(INTO_STRING, Collections.emptyMap());
         Arrays.fill(INTO_ID, Collections.emptyMap());
         Arrays.fill(DEFAULT_STATES, Collections.emptyMap());
@@ -127,8 +128,7 @@ public class WrappedBlockState {
         // because AIR is a constant, preload all data for this into a separate mapping index
         String airName = AIR.getType().getMapped().getName().getKey();
         BY_STRING[AIR_MAPPING_INDEX] = Collections.singletonMap(airName, AIR);
-        BY_ID[AIR_MAPPING_INDEX] = Collections.singletonMap(AIR.getGlobalId(), AIR);
-        BY_ID_ARRAY[AIR_MAPPING_INDEX] = indexById(BY_ID[AIR_MAPPING_INDEX]);
+        BY_ID.put(AIR_MAPPING_INDEX, 0, AIR); // AIR's global id is 0
         INTO_STRING[AIR_MAPPING_INDEX] = Collections.singletonMap(AIR, airName);
         INTO_ID[AIR_MAPPING_INDEX] = Collections.singletonMap(AIR, AIR.getGlobalId());
         DEFAULT_STATES[AIR_MAPPING_INDEX] = Collections.singletonMap(AIR.getType(), AIR);
@@ -176,34 +176,16 @@ public class WrappedBlockState {
         wrapper.writeVarInt(state.globalID);
     }
 
-    private static WrappedBlockState[] indexById(Map<Integer, WrappedBlockState> map) {
-        if (map.isEmpty()) {
-            return null;
-        }
-        int max = -1;
-        for (int id : map.keySet()) {
-            if (id > max) max = id;
-        }
-        WrappedBlockState[] byId = new WrappedBlockState[max + 1];
-        for (Map.Entry<Integer, WrappedBlockState> entry : map.entrySet()) {
-            int id = entry.getKey();
-            if (id >= 0 && id < byId.length) {
-                byId[id] = entry.getValue();
-            }
-        }
-        return byId;
-    }
-
     private static byte loadMappings(ClientVersion version) {
         byte mappingsIndex = getMappingsIndex(version);
-        if (!PRELOAD_BLOCK_STATE_MAPPINGS && BY_ID[mappingsIndex].isEmpty()) {
+        if (!PRELOAD_BLOCK_STATE_MAPPINGS && BY_ID.get(mappingsIndex).length == 0) {
             loadMappings0(getMappingsVersion(version), mappingsIndex); // try to load mappings
         }
         return mappingsIndex;
     }
 
     private static synchronized void loadMappings0(ClientVersion version, byte mappingsIndex) {
-        if (!BY_ID[mappingsIndex].isEmpty()) {
+        if (BY_ID.get(mappingsIndex).length != 0) {
             return; // already loaded
         }
         PacketEvents.getAPI().getLogManager().info("Loading block mappings for " + version + "/" + mappingsIndex + "...");
@@ -234,12 +216,14 @@ public class WrappedBlockState {
 
         Map<Map<StateValue, Object>, StateCacheValue> cache = new HashMap<>();
         for (byte i = 0; i < HIGHEST_MAPPING_INDEX; i++) {
-            Map<Integer, WrappedBlockState> map = BY_ID[i];
-            if (map == null) {
+            Object[] states = BY_ID.get(i);
+            if (states == null) {
                 continue; // not loaded yet
             }
-            for (WrappedBlockState state : map.values()) {
-                cache.computeIfAbsent(state.data, StateCacheValue::new);
+            for (Object state : states) {
+                if (state != null) {
+                    cache.computeIfAbsent(((WrappedBlockState) state).data, StateCacheValue::new);
+                }
             }
         }
         return cache;
@@ -271,12 +255,16 @@ public class WrappedBlockState {
     }
 
     @NotNull
+    private static WrappedBlockState lookupById(byte mappingsIndex, int globalID) {
+        WrappedBlockState state = BY_ID.lookup(mappingsIndex, globalID);
+        return state != null ? state : AIR;
+    }
+
+    @NotNull
     public static WrappedBlockState getByGlobalId(ClientVersion version, int globalID, boolean clone) {
         if (globalID == 0) return AIR; // Hardcode for performance
         byte mappingsIndex = loadMappings(version);
-        final WrappedBlockState[] byId = BY_ID_ARRAY[mappingsIndex];
-        final WrappedBlockState state = byId != null && globalID >= 0 && globalID < byId.length && byId[globalID] != null
-                ? byId[globalID] : AIR;
+        final WrappedBlockState state = lookupById(mappingsIndex, globalID);
         return clone ? state.clone() : state;
     }
 
@@ -401,8 +389,7 @@ public class WrappedBlockState {
                 }
             }
 
-            BY_ID_ARRAY[LEGACY_MAPPING_INDEX] = indexById(stateByIdMap);
-            BY_ID[LEGACY_MAPPING_INDEX] = stateByIdMap;
+            BY_ID.putAll(LEGACY_MAPPING_INDEX, stateByIdMap, Integer.MAX_VALUE);
             INTO_ID[LEGACY_MAPPING_INDEX] = stateToIdMap;
             BY_STRING[LEGACY_MAPPING_INDEX] = stateByStringMap;
             INTO_STRING[LEGACY_MAPPING_INDEX] = stateToStringMap;
@@ -504,8 +491,7 @@ public class WrappedBlockState {
                 }
             }
 
-            BY_ID_ARRAY[mappingIndex] = indexById(stateByIdMap);
-            BY_ID[mappingIndex] = stateByIdMap;
+            BY_ID.putAll(mappingIndex, stateByIdMap, Integer.MAX_VALUE);
             INTO_ID[mappingIndex] = stateToIdMap;
             BY_STRING[mappingIndex] = stateByStringMap;
             INTO_STRING[mappingIndex] = stateToStringMap;
@@ -1577,9 +1563,7 @@ public class WrappedBlockState {
         int oldGlobalID = globalID;
         globalID = getGlobalIdNoCache();
         if (globalID == -1) { // -1 maps to no block as negative ID are impossible
-            final WrappedBlockState[] byId = BY_ID_ARRAY[this.mappingsIndex];
-            final WrappedBlockState mapped = byId != null && oldGlobalID >= 0 && oldGlobalID < byId.length ? byId[oldGlobalID] : null;
-            WrappedBlockState blockState = (mapped != null ? mapped : AIR).clone();
+            WrappedBlockState blockState = lookupById(this.mappingsIndex, oldGlobalID).clone();
             this.type = blockState.type;
             this.globalID = blockState.globalID;
             this.data = new HashMap<>(blockState.data);
