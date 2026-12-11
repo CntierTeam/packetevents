@@ -829,10 +829,7 @@ public class PacketWrapper<T extends PacketWrapper<T>> {
     public long[] readLongArray(int size) {
         this.checkReadableLength(size, Long.BYTES);
         long[] array = new long[size];
-
-        for (int i = 0; i < array.length; i++) {
-            array[i] = readLong();
-        }
+        ByteBufHelper.readLongs(buffer, array, 0, size);
         return array;
     }
 
@@ -869,9 +866,7 @@ public class PacketWrapper<T extends PacketWrapper<T>> {
     }
 
     public long[] readLongArray(long[] array) {
-        for (int i = 0; i < array.length; i++) {
-            array[i] = readLong();
-        }
+        ByteBufHelper.readLongs(buffer, array, 0, array.length);
         return array;
     }
 

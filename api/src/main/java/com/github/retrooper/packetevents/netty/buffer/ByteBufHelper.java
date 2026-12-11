@@ -148,6 +148,10 @@ public class ByteBufHelper {
         return operator().readLong(buffer);
     }
 
+    public static void readLongs(Object buffer, long[] destination, int destinationIndex, int length) {
+        operator().readLongs(buffer, destination, destinationIndex, length);
+    }
+
     public static void writeLong(Object buffer, long value) {
         operator().writeLong(buffer, value);
     }

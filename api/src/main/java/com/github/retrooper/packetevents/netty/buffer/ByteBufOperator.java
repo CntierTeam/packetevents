@@ -40,6 +40,16 @@ public interface ByteBufOperator {
     long readUnsignedInt(Object buffer);
     long readLong(Object buffer);
 
+    /**
+     * Reads {@code length} longs into {@code destination}. Implementations should read the whole
+     * run without going back through the helper for every element.
+     */
+    default void readLongs(Object buffer, long[] destination, int destinationIndex, int length) {
+        for (int i = 0; i < length; i++) {
+            destination[destinationIndex + i] = this.readLong(buffer);
+        }
+    }
+
     void writeByte(Object buffer, int value);
     void writeShort(Object buffer, int value);
     void writeShortLE(Object buffer, int value);

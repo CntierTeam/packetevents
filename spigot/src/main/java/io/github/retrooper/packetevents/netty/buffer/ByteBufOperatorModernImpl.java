@@ -99,6 +99,14 @@ public class ByteBufOperatorModernImpl implements ByteBufOperator {
         return ((ByteBuf)buffer).readLong();
     }
 
+    @Override
+    public void readLongs(Object buffer, long[] destination, int destinationIndex, int length) {
+        ByteBuf byteBuf = (ByteBuf) buffer;
+        for (int i = 0; i < length; i++) {
+            destination[destinationIndex + i] = byteBuf.readLong();
+        }
+    }
+
 
     @Override
     public void writeByte(Object buffer, int value) {
