@@ -141,7 +141,7 @@ public class PatchableComponentMap implements IComponentMap {
                 }
             }
             // set component value in component patch-map
-            components.set((ComponentType<Object>) type, value);
+            components.setValue(type, value);
         }
         for (int i = 0; i < absentCount; i++) {
             components.unset(wrapper.readMappedEntity(ComponentTypes.getRegistry()));
@@ -228,6 +228,33 @@ public class PatchableComponentMap implements IComponentMap {
             this.patches.remove(type); // fallback to base
         } else {
             this.patches.put(type, value);
+        }
+    }
+
+    /**
+     * Equivalent to {@link #set(ComponentType, Optional)} for a raw value, without wrapping it in
+     * an Optional first. The wrapper is only allocated when a patch is actually stored, and the
+     * equality check is short-circuited when the type has no base value or the value is the very
+     * same reference.
+     */
+    void setValue(ComponentType<?> type, Object value) {
+        Object baseVal = this.base.get(type);
+        if (baseVal == null) {
+            // Objects.equals(null, value) is only true for a null value
+            if (value == null) {
+                this.patches.remove(type);
+            } else {
+                this.patches.put(type, Optional.of(value));
+            }
+            return;
+        }
+        if (baseVal instanceof ComponentValueRef) {
+            baseVal = ((ComponentValueRef<?>) baseVal).resolve(this.registries);
+        }
+        if (baseVal == value || Objects.equals(baseVal, value)) {
+            this.patches.remove(type); // fallback to base
+        } else {
+            this.patches.put(type, value == null ? Optional.empty() : Optional.of(value));
         }
     }
 
